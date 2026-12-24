@@ -304,6 +304,11 @@ async function roseacScenario(testBot) {
   mark = consoleCmd('kayitsistemi bilgi');
   await waitLog(/Ban kaynakları:.*RoseAC AKTİF/, 10000, mark);
   step('RoseAC listed as active ban source');
+  if (ROSEAC === 'memory') {
+    const slow = lines.find((l) => /bans will be read from its database/.test(l));
+    if (slow) throw new Error('Live RoseAC connection not used: ' + slow);
+    step('RoseAC: live connection in use');
+  }
 
   if (ROSEAC === 'mysql') {
     const sql = (q) => execFileSync('mysql', ['-h127.0.0.1', '-uroot', '-proot', 'roseac', '-e', q], { stdio: 'pipe' });
@@ -553,6 +558,10 @@ async function main() {
   console.log('\nPassed steps (' + passed.length + '): ' + passed.join(' | '));
   if (failure || bad.length) {
     process.exit(1);
+  }
+  const from = lines.findIndex((l) => /TestBot ŞU AN BANLI/.test(l));
+  if (from >= 2) {
+    console.log('::notice title=hesaplar ' + MC + '::' + lines.slice(from - 2, from + 7).join('%0A'));
   }
   console.log('::notice title=MC ' + MC + '::ALL ' + passed.length + ' CHECKS PASSED, 0 plugin errors in console: '
     + passed.join(' | '));

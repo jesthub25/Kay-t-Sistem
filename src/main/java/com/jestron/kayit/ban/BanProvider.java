@@ -23,6 +23,19 @@ public abstract class BanProvider {
         return false;
     }
 
+    /**
+     * Sorgu aninda yeniden okunabilecek kadar hizli kaynaklar icin iki okuma arasindaki en kisa sure (ms).
+     * -1: yalnizca periyodik okunur.
+     */
+    public long liveInterval() {
+        return -1L;
+    }
+
+    /** Kayit bu kaynaktan mi geldi? (yalnizca aninda okunan kaynaklar icin gerekir) */
+    public boolean owns(BanEntry e) {
+        return false;
+    }
+
     /** Su an aktif olan banlar. */
     public abstract List<BanEntry> fetchActive() throws Exception;
 

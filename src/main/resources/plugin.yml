@@ -5,7 +5,7 @@ api-version: '1.16'
 author: Jestron
 website: https://github.com/jesthub25/Kay-t-Sistem
 description: AvenorCraft kayit/giris, e-posta dogrulama, IP limiti ve alt hesap + ban takip sistemi
-softdepend: [LiteBans, AdvancedBan, Essentials]
+softdepend: [RoseAC, LiteBans, AdvancedBan, Essentials]
 
 # Komutlar plugin.yml'de DEGIL, secilen dile gore (lang/<dil>.yml -> commands) dinamik olarak kaydedilir.
 

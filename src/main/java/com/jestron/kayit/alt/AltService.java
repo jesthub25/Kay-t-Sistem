@@ -7,6 +7,7 @@ import com.jestron.kayit.core.Lang;
 import com.jestron.kayit.core.Settings;
 import com.jestron.kayit.storage.AltAccount;
 import com.jestron.kayit.storage.PlayerAccount;
+import com.jestron.kayit.util.Checks;
 import com.jestron.kayit.util.Text;
 import com.jestron.kayit.webhook.Webhook;
 import net.md_5.bungee.api.chat.BaseComponent;
@@ -18,6 +19,10 @@ import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -33,6 +38,9 @@ import java.util.logging.Level;
 public final class AltService {
 
     public static final String ALERT_PERMISSION = "kayit.alert";
+    /** Bir oyuncunun taranan en fazla adresi ve bu adreslerden okunan en fazla hesap. */
+    private static final int MAX_IPS = 50;
+    private static final int SCAN_LIMIT = 500;
 
     private final KayitPlugin plugin;
 
@@ -64,22 +72,22 @@ public final class AltService {
             public void run() {
                 try {
                     Set<String> ips = new LinkedHashSet<String>();
-                    if (ip != null && !"unknown".equals(ip)) {
+                    if (Checks.usableIp(ip)) {
                         ips.add(ip);
                     }
                     if (s.altsScanAllIps) {
-                        ips.addAll(plugin.database().getIps(self, 50));
+                        ips.addAll(plugin.database().getIps(self, MAX_IPS));
                     }
                     if (ips.isEmpty()) {
                         return;
                     }
-                    List<AltAccount> accounts = plugin.database().getAccountsByIps(ips, 200);
+                    plugin.bans().refreshLive(false);
+                    List<AltAccount> accounts = plugin.database().getAccountsByIps(ips, SCAN_LIMIT);
+                    addBannedStrangers(accounts, ips);
                     final List<String> banned = new ArrayList<String>();
                     for (AltAccount a : accounts) {
-                        if (a.getUuid().equals(self)) {
-                            continue;
-                        }
-                        if (plugin.bans().findActive(a.getUuid(), a.getName()) != null) {
+                        if (!a.getUuid().equals(self) && !name.equalsIgnoreCase(a.getName())
+                                && plugin.bans().findActive(a) != null) {
                             banned.add(a.getName());
                         }
                     }
@@ -149,34 +157,11 @@ public final class AltService {
             @Override
             public void run() {
                 try {
-                    PlayerAccount target = onlineUuid != null ? plugin.database().getAccount(onlineUuid) : null;
-                    if (target == null) {
-                        target = plugin.database().getAccountByName(targetName);
-                    }
-                    if (target == null) {
+                    final Result result = search(s, targetName, onlineUuid, onlineIp);
+                    if (result == null) {
                         message(sender, "alts.not-found", "player", targetName);
                         return;
                     }
-                    Set<String> ips = new LinkedHashSet<String>();
-                    if (onlineIp != null && !"unknown".equals(onlineIp)) {
-                        ips.add(onlineIp);
-                    }
-                    if (s.altsScanAllIps) {
-                        ips.addAll(plugin.database().getIps(target.getUuid(), 50));
-                    } else if (ips.isEmpty() && target.getLastIp() != null) {
-                        ips.add(target.getLastIp());
-                    }
-                    if (ips.isEmpty()) {
-                        message(sender, "alts.no-ip");
-                        return;
-                    }
-                    List<AltAccount> accounts = plugin.database().getAccountsByIps(ips, s.altsMaxResults + 1);
-                    boolean truncated = accounts.size() > s.altsMaxResults;
-                    if (truncated) {
-                        accounts = new ArrayList<AltAccount>(accounts.subList(0, s.altsMaxResults));
-                    }
-                    Map<UUID, BanEntry> history = plugin.bans().lookupHistory(accounts);
-                    final Result result = new Result(target, new ArrayList<String>(ips), accounts, history, truncated);
                     plugin.tasks().sync(new Runnable() {
                         @Override
                         public void run() {
@@ -191,20 +176,157 @@ public final class AltService {
         });
     }
 
-    private static final class Result {
-        final PlayerAccount target;
-        final List<String> ips;
-        final List<AltAccount> accounts;
-        final Map<UUID, BanEntry> history;
-        final boolean truncated;
+    /** Arka planda: hesabin kendisi + ayni adresleri kullananlar + ban bilgileri. Hic iz yoksa null. */
+    private Result search(Settings s, String targetName, UUID onlineUuid, String onlineIp) throws Exception {
+        // RoseAC'nin o anki defteri: az once verilen ban ya da af beklemeden gorunur
+        plugin.bans().refreshLive(true);
 
-        Result(PlayerAccount target, List<String> ips, List<AltAccount> accounts, Map<UUID, BanEntry> history,
-               boolean truncated) {
+        PlayerAccount account = onlineUuid != null ? plugin.database().getAccount(onlineUuid) : null;
+        if (account == null) {
+            account = plugin.database().getAccountByName(targetName);
+        }
+        AltAccount self;
+        BanEntry selfBan;
+        if (account != null) {
+            self = AltAccount.of(account, 0);
+            selfBan = plugin.bans().findActive(self.getUuid(), self.getName());
+        } else {
+            // Kaydi olmayan ama banlanmis (ya da eskiden banlanmis) oyuncu da sorgulanabilir
+            selfBan = plugin.bans().findActive(onlineUuid, targetName);
+            UUID id = onlineUuid != null ? onlineUuid : uuidOf(selfBan, targetName);
+            self = new AltAccount(id, selfBan != null && selfBan.getName() != null ? selfBan.getName() : targetName,
+                    false, 0L, 0L, 0L, 0, null);
+        }
+
+        Set<String> ips = new LinkedHashSet<String>();
+        if (Checks.usableIp(onlineIp)) {
+            ips.add(onlineIp);
+        }
+        if (account != null) {
+            if (s.altsScanAllIps) {
+                ips.addAll(plugin.database().getIps(self.getUuid(), MAX_IPS));
+            }
+            if (ips.isEmpty() && Checks.usableIp(self.getLastIp())) {
+                ips.add(self.getLastIp());
+            }
+        }
+        if (selfBan != null && selfBan.getSeenIp() != null && (s.altsScanAllIps || ips.isEmpty())) {
+            ips.add(selfBan.getSeenIp());
+        }
+
+        List<AltAccount> others = new ArrayList<AltAccount>();
+        if (!ips.isEmpty()) {
+            others.addAll(plugin.database().getAccountsByIps(ips, SCAN_LIMIT));
+            addBannedStrangers(others, ips);
+        }
+        for (Iterator<AltAccount> it = others.iterator(); it.hasNext(); ) {
+            AltAccount a = it.next();
+            if (a.getUuid().equals(self.getUuid())) {
+                self = a;
+                it.remove();
+            } else if (account == null && self.getName().equalsIgnoreCase(a.getName())) {
+                it.remove();
+            }
+        }
+
+        // Banlilar one alinir: uzun listede kirpilan kisimda banli hesap kalmasin
+        final Map<UUID, BanEntry> active = new HashMap<UUID, BanEntry>();
+        List<AltAccount> ordered = new ArrayList<AltAccount>(others.size() + 1);
+        List<AltAccount> clean = new ArrayList<AltAccount>();
+        ordered.add(self);
+        for (AltAccount a : others) {
+            BanEntry e = plugin.bans().findActive(a);
+            if (e != null) {
+                active.put(a.getUuid(), e);
+                ordered.add(a);
+            } else {
+                clean.add(a);
+            }
+        }
+        BanEntry own = plugin.bans().findActive(self);
+        if (own != null) {
+            active.put(self.getUuid(), own);
+        }
+        ordered.addAll(clean);
+        int total = ordered.size();
+        if (total > s.altsMaxResults) {
+            ordered = new ArrayList<AltAccount>(ordered.subList(0, s.altsMaxResults));
+        }
+
+        List<AltAccount> ask = new ArrayList<AltAccount>();
+        for (AltAccount a : ordered) {
+            if (!active.containsKey(a.getUuid())) {
+                ask.add(a);
+            }
+        }
+        Map<UUID, BanEntry> past = plugin.bans().lookupHistory(ask);
+        for (Iterator<Map.Entry<UUID, BanEntry>> it = past.entrySet().iterator(); it.hasNext(); ) {
+            Map.Entry<UUID, BanEntry> e = it.next();
+            if (plugin.bans().stillActive(e.getValue())) {
+                // Periyodik okunan kaynakta henuz listeye girmemis yeni ban
+                active.put(e.getKey(), e.getValue());
+                it.remove();
+            }
+        }
+        if (account == null && onlineUuid == null && ordered.size() == 1 && active.isEmpty() && past.isEmpty()) {
+            return null;
+        }
+        return new Result(self, account != null, new ArrayList<String>(ips), ordered, total, active, past,
+                plugin.bans().ipBans(ips));
+    }
+
+    private static UUID uuidOf(BanEntry e, String name) {
+        UUID id = e == null ? null : Checks.parseUuid(e.getUuidKey());
+        return id == null ? Checks.offlineUuid(name) : id;
+    }
+
+    /**
+     * Bu adreslerdeyken banlanmis ama hesap listesinde olmayanlar: hic kayit olmadan banlananlar ya da KayitPlugin
+     * kurulmadan once banlanmis hesaplar. Adresi ban kaydi (RoseAC) saklar.
+     */
+    private void addBannedStrangers(List<AltAccount> accounts, Collection<String> ips) throws Exception {
+        Set<UUID> ids = new HashSet<UUID>();
+        Set<String> names = new HashSet<String>();
+        for (AltAccount a : accounts) {
+            ids.add(a.getUuid());
+            names.add(Checks.lower(a.getName()));
+        }
+        for (BanEntry e : plugin.bans().bannedFrom(ips)) {
+            if (e.getName() == null || accounts.size() >= SCAN_LIMIT) {
+                continue;
+            }
+            UUID id = uuidOf(e, e.getName());
+            if (names.add(Checks.lower(e.getName())) && ids.add(id)) {
+                PlayerAccount known = e.getUuidKey() == null ? plugin.database().getAccountByName(e.getName())
+                        : plugin.database().getAccount(id);
+                accounts.add(known != null ? AltAccount.of(known, 1)
+                        : new AltAccount(id, e.getName(), false, 0L, 0L, 0L, 1, null));
+            }
+        }
+    }
+
+    private static final class Result {
+        final AltAccount target;
+        /** Hesabin KayitPlugin'de kaydi var mi? */
+        final boolean known;
+        final List<String> ips;
+        /** Ilk sirada sorgulanan hesap, sonra banlilar. */
+        final List<AltAccount> accounts;
+        final int total;
+        final Map<UUID, BanEntry> active;
+        final Map<UUID, BanEntry> past;
+        final Map<String, BanEntry> ipBans;
+
+        Result(AltAccount target, boolean known, List<String> ips, List<AltAccount> accounts, int total,
+               Map<UUID, BanEntry> active, Map<UUID, BanEntry> past, Map<String, BanEntry> ipBans) {
             this.target = target;
+            this.known = known;
             this.ips = ips;
             this.accounts = accounts;
-            this.history = history;
-            this.truncated = truncated;
+            this.total = total;
+            this.active = active;
+            this.past = past;
+            this.ipBans = ipBans;
         }
     }
 
@@ -215,85 +337,81 @@ public final class AltService {
         }
         Settings s = plugin.settings();
         String altsLabel = plugin.commands().label("alts");
+        String name = r.target.getName();
+        boolean selfBanned = r.active.containsKey(r.target.getUuid());
+        int banned = r.active.size();
 
-        // Sorgulanan hesap en ustte
-        List<AltAccount> ordered = new ArrayList<AltAccount>(r.accounts);
-        for (int i = 0; i < ordered.size(); i++) {
-            if (ordered.get(i).getUuid().equals(r.target.getUuid())) {
-                AltAccount self = ordered.remove(i);
-                ordered.add(0, self);
-                break;
-            }
+        sender.sendMessage(lang().get("alts.header", "player", name));
+        sender.sendMessage(lang().get("alts.summary", "total", r.total, "banned", banned, "ips", r.ips.size()));
+        String status = selfBanned ? "alts.status-banned" : banned > 0 ? "alts.status-alt" : "alts.status-clean";
+        if (!lang().isEmpty(status)) {
+            sender.sendMessage(lang().get(status, "player", name, "count", selfBanned ? banned - 1 : banned));
         }
-
-        int banned = 0;
-        for (AltAccount a : ordered) {
-            if (plugin.bans().findActive(a.getUuid(), a.getName()) != null) {
-                banned++;
-            }
-        }
-
-        sender.sendMessage(lang().get("alts.header", "player", r.target.getName()));
-        sender.sendMessage(lang().get("alts.summary", "total", ordered.size(), "banned", banned, "ips", r.ips.size()));
-        if (s.altsShowIps) {
+        if (r.ips.isEmpty()) {
+            lang().send(sender, "alts.no-ip");
+        } else if (s.altsShowIps) {
             sender.sendMessage(lang().get("alts.ips-line", "ips", Text.join(r.ips, ", ")));
+        }
+        if (!lang().isEmpty("alts.ip-ban")) {
+            for (Map.Entry<String, BanEntry> e : r.ipBans.entrySet()) {
+                BanEntry b = e.getValue();
+                sender.sendMessage(lang().get("alts.ip-ban", "ip", s.altsShowIps ? e.getKey() : Text.maskIp(e.getKey()),
+                        "ban", banText(s, b, true), "staff", staffText(b)));
+            }
         }
         if (!lang().isEmpty("alts.columns")) {
             sender.sendMessage(lang().get("alts.columns"));
         }
 
-        for (AltAccount a : ordered) {
-            BanEntry active = plugin.bans().findActive(a.getUuid(), a.getName());
-            BanEntry shown = active;
-            if (shown == null) {
-                BanEntry past = r.history.get(a.getUuid());
-                if (past != null && !past.isActiveNow()) {
-                    shown = past;
-                }
-            }
+        for (AltAccount a : r.accounts) {
+            BanEntry active = r.active.get(a.getUuid());
+            BanEntry shown = active != null ? active : r.past.get(a.getUuid());
 
-            String self = a.getUuid().equals(r.target.getUuid()) ? lang().raw("alts.self-tag") : "";
+            boolean isTarget = a.getUuid().equals(r.target.getUuid());
+            String self = isTarget ? lang().raw("alts.self-tag") : "";
             if (!a.isRegistered()) {
-                self = self + lang().raw("alts.unregistered-tag");
-            }
-
-            String ban;
-            String staff;
-            if (shown == null) {
-                ban = lang().raw("alts.ban-none");
-                staff = lang().raw("alts.staff-none");
-            } else {
-                String reason = shown.getReason() == null ? lang().raw("alts.no-reason") : Text.strip(shown.getReason());
-                String date = lang().date(s, shown.getCreated());
-                if (active != null) {
-                    String expiry = shown.isPermanent()
-                            ? lang().raw("alts.ban-expiry-permanent")
-                            : Text.replace(lang().raw("alts.ban-expiry-until"), "until", lang().date(s, shown.getExpires()));
-                    ban = Text.replace(lang().raw("alts.ban-active"), "reason", reason, "date", date, "expiry", expiry);
-                } else {
-                    ban = Text.replace(lang().raw("alts.ban-past"), "reason", reason, "date", date);
-                }
-                staff = shown.getIssuer() == null ? lang().raw("alts.staff-none") : Text.strip(shown.getIssuer());
+                boolean reset = a.getRegisteredAt() > 0 || a.getLastLogin() > 0;
+                self = self + lang().raw(reset ? "alts.unregistered-tag" : "alts.never-registered-tag");
             }
 
             String line = lang().get("alts.entry", "name", a.getName(), "self", self, "activity", activity(a),
-                    "ban", ban, "staff", staff, "shared", a.getSharedIps());
+                    "ban", banText(s, shown, active != null), "staff", staffText(shown), "shared", a.getSharedIps());
             String hover = lang().format(Text.join(lang().rawList("alts.hover"), "\n"),
                     "name", a.getName(),
                     "uuid", a.getUuid(),
                     "registered", lang().date(s, a.getRegisteredAt()),
                     "last_login", lang().date(s, a.getLastLogin()),
                     "shared", a.getSharedIps(),
-                    "source", shown == null ? "-" : shown.getSource(),
+                    "source", shown == null ? "-" : Text.strip(shown.getSource()),
                     "alts", altsLabel);
             sendClickable(sender, line, hover, "/" + altsLabel + " " + a.getName(), true);
         }
-        if (r.truncated) {
+        if (r.total > r.accounts.size()) {
             sender.sendMessage(lang().get("alts.truncated", "max", s.altsMaxResults));
         }
         if (!lang().isEmpty("alts.footer")) {
             sender.sendMessage(lang().get("alts.footer"));
         }
+    }
+
+    private String banText(Settings s, BanEntry e, boolean active) {
+        if (e == null) {
+            return lang().raw("alts.ban-none");
+        }
+        String reason = e.getReason() == null ? lang().raw("alts.no-reason")
+                : Text.strip(e.getReason()).replace('\n', ' ');
+        String date = lang().date(s, e.getCreated());
+        if (!active) {
+            return Text.replace(lang().raw("alts.ban-past"), "reason", reason, "date", date);
+        }
+        String expiry = e.isPermanent() ? lang().raw("alts.ban-expiry-permanent")
+                : Text.replace(lang().raw("alts.ban-expiry-until"), "until", lang().date(s, e.getExpires()));
+        return Text.replace(lang().raw("alts.ban-active"), "reason", reason, "date", date, "expiry",
+                e.isIpBan() ? expiry + lang().raw("alts.ban-ip-tag") : expiry);
+    }
+
+    private String staffText(BanEntry e) {
+        return e == null || e.getIssuer() == null ? lang().raw("alts.staff-none") : Text.strip(e.getIssuer());
     }
 
     private String activity(AltAccount a) {

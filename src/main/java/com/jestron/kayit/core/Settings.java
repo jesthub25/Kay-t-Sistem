@@ -73,6 +73,7 @@ public final class Settings {
     // Guvenlik
     public int loginTimeoutSeconds;
     public int maxLoginAttempts;
+    public int lockoutMinutes;
     public boolean preventOnlineKick;
     public int reminderIntervalSeconds;
     public boolean titles;
@@ -95,6 +96,9 @@ public final class Settings {
     // Ban kaynaklari
     public int banRefreshSeconds;
     public boolean banBukkitList;
+    public boolean roseAcEnabled;
+    public boolean roseAcDatabaseOnly;
+    public SqlSource roseAcSql;
     public boolean liteBansEnabled;
     public SqlSource liteBansSql;
     public String liteBansPrefix;
@@ -117,7 +121,7 @@ public final class Settings {
     public boolean webhookBannedAlt;
     public boolean webhookAdmin;
 
-    /** Harici SQL baglanti bilgisi (LiteBans / AdvancedBan proxy kurulumlari icin). */
+    /** Harici SQL baglanti bilgisi (RoseAC / LiteBans / AdvancedBan proxy kurulumlari icin). */
     public static final class SqlSource {
         public final boolean enabled;
         public final String host;
@@ -225,6 +229,7 @@ public final class Settings {
 
         loginTimeoutSeconds = Math.max(0, c.getInt("security.login-timeout-seconds", 90));
         maxLoginAttempts = Math.max(0, c.getInt("security.max-login-attempts", 5));
+        lockoutMinutes = clamp(c.getInt("security.lockout-minutes", 5), 0, 1440);
         preventOnlineKick = c.getBoolean("security.prevent-online-kick", true);
         reminderIntervalSeconds = clamp(c.getInt("security.reminder-interval-seconds",
                 c.getInt("game.login-reminder-seconds", 10)), 3, 600);
@@ -254,6 +259,9 @@ public final class Settings {
         banRefreshSeconds = clamp(c.getInt("ban-sources.refresh-seconds",
                 c.getInt("ban-cache.refresh-seconds", 60)), 15, 3600);
         banBukkitList = c.getBoolean("ban-sources.bukkit-banlist", true);
+        roseAcEnabled = c.getBoolean("ban-sources.roseac.enabled", true);
+        roseAcDatabaseOnly = c.getBoolean("ban-sources.roseac.database-only", false);
+        roseAcSql = sql(c, "ban-sources.roseac.sql", "roseac");
         liteBansEnabled = c.getBoolean("ban-sources.litebans.enabled", true);
         liteBansSql = sql(c, "ban-sources.litebans.sql", "litebans");
         liteBansPrefix = str(c, "ban-sources.litebans.sql.table-prefix", "litebans_");

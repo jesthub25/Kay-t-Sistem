@@ -41,6 +41,33 @@ public final class Checks {
         return uuid == null ? null : uuidKey(uuid.toString());
     }
 
+    private static final Pattern IPV4 = Pattern.compile("^\\d{1,3}(?:\\.\\d{1,3}){3}$");
+    private static final Pattern IPV6 = Pattern.compile("^[0-9a-fA-F:.]*:[0-9a-fA-F:.]*:[0-9a-fA-F:.%\\w]*$");
+
+    /** Metin bir IPv4/IPv6 adresi mi? (alan adi sorgusu yapmaz) */
+    public static boolean isIp(String s) {
+        return s != null && (IPV4.matcher(s).matches() || IPV6.matcher(s).matches());
+    }
+
+    /** Kaydedilip karsilastirilabilecek bir adres mi? */
+    public static boolean usableIp(String s) {
+        return s != null && !s.isEmpty() && !"unknown".equals(s);
+    }
+
+    /**
+     * Adi ayni olan iki kaydin kimlikleri ayni kisiyi gosterebilir mi? Iki farkli Mojang (v4) kimligi ayni kisi
+     * degildir (adi devralmistir); cevrimdisi kimlikler ise adin buyuk/kucuk harfiyle degisir.
+     */
+    public static boolean compatible(String keyA, String keyB) {
+        return keyA == null || keyB == null || keyA.equals(keyB)
+                || !(keyA.charAt(12) == '4' && keyB.charAt(12) == '4');
+    }
+
+    /** Cevrimdisi modda sunucunun bu ada verdigi kimlik. */
+    public static UUID offlineUuid(String name) {
+        return UUID.nameUUIDFromBytes(("OfflinePlayer:" + name).getBytes(StandardCharsets.UTF_8));
+    }
+
     public static UUID parseUuid(String raw) {
         String key = uuidKey(raw);
         if (key == null) {

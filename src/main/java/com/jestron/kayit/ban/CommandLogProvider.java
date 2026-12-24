@@ -34,7 +34,9 @@ public final class CommandLogProvider extends BanProvider {
     public List<BanEntry> fetchActive() throws Exception {
         List<BanEntry> out = new ArrayList<BanEntry>();
         for (CommandBanRecord r : plugin.database().getActiveCommandBans(System.currentTimeMillis())) {
-            out.add(toEntry(r));
+            if (own(r)) {
+                out.add(toEntry(r));
+            }
         }
         return out;
     }
@@ -47,9 +49,19 @@ public final class CommandLogProvider extends BanProvider {
         }
         List<BanEntry> out = new ArrayList<BanEntry>();
         for (CommandBanRecord r : plugin.database().getCommandBanHistory(names)) {
-            out.add(toEntry(r));
+            if (own(r)) {
+                out.add(toEntry(r));
+            }
         }
         return out;
+    }
+
+    /**
+     * Bani veren eklenti artik dogrudan okunuyorsa buradaki kopya gecersizdir: af menuden, Discord'dan ya da surenin
+     * dolmasiyla geldiginde komut izleyici haber alamaz ve hesap sonsuza dek "banli" gorunurdu.
+     */
+    private boolean own(CommandBanRecord r) {
+        return !plugin.bans().covers(r.getPlugin());
     }
 
     private static BanEntry toEntry(CommandBanRecord r) {

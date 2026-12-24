@@ -30,7 +30,8 @@ import java.util.logging.Level;
  */
 public final class KayitPlugin extends JavaPlugin {
 
-    private Settings settings;
+    /** Yenilemede yerine yenisi konur; arka plandaki isler yari okunmus ayar gormez. */
+    private volatile Settings settings;
     private Lang lang;
     private Tasks tasks;
     private Database database;
@@ -139,7 +140,9 @@ public final class KayitPlugin extends JavaPlugin {
     /** /kayitsistemi yenile: config + dil + e-posta + ban kaynaklari + komut adlari. Ana thread. */
     public void reloadAll() {
         reloadConfig();
-        settings.load(this);
+        Settings fresh = new Settings();
+        fresh.load(this);
+        settings = fresh;
         lang.load(settings.language);
         mail.shutdown();
         mail.start();

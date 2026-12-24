@@ -6,7 +6,7 @@
  *
  * Kullanim: node e2e.js <sunucu-klasoru> <mc-surumu>
  */
-const { spawn } = require('child_process');
+const { spawn, execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const mineflayer = require('mineflayer');
@@ -184,6 +184,9 @@ const MAIL_DIR = process.env.MAIL_DIR || '';
 const BAN_CMD = process.env.BAN_CMD || 'ban';
 const UNBAN_CMD = process.env.UNBAN_CMD || 'pardon';
 const EXPECT_PROVIDER = process.env.EXPECT_PROVIDER || '';
+// RoseAC testi: 'memory' (varsayilan calisma), 'sqlite' ya da 'mysql' (yalnizca veritabanindan okuma)
+const ROSEAC = process.env.ROSEAC || '';
+const DB_LINE = process.env.KAYIT_MYSQL ? /Veritabanı: MySQL/ : /Veritabanı: SQLite/;
 
 function mailCount() {
   if (!MAIL_DIR || !fs.existsSync(MAIL_DIR)) return 0;
@@ -268,12 +271,101 @@ async function mailScenario() {
   await quit(bot);
 }
 
+// ------------------------------------------------------------------ RoseAC
+
+async function roseacScenario(testBot) {
+  // Sorgulanan oyuncunun kendisi banli (RoseAC onu oyundan atar)
+  let mark = consoleCmd('ban TestBot 3d kendi bani');
+  await sleep(1500);
+  if (!testBot.ended) throw new Error('RoseAC did not kick TestBot');
+  mark = consoleCmd('hesaplar TestBot');
+  await waitLog(/TestBot ŞU AN BANLI/, 15000, mark);
+  await waitLog(/TestBot.*sorgulanan.*kendi bani sebebiyle ban yedi.*bitiş/, 5000, mark);
+  mark = consoleCmd('hesaplar AltBot');
+  await waitLog(/AltBot banlı değil ama 1 banlı alt hesabı var/, 15000, mark);
+  consoleCmd('unban TestBot');
+  await sleep(1000);
+  mark = consoleCmd('hesaplar TestBot');
+  await waitLog(/TestBot.*sorgulanan.*Önceden banlandı: kendi bani/, 15000, mark);
+  step('RoseAC: queried player banned / unbanned instantly');
+
+  // Sunucuya hic girmemis ama banlanmis oyuncu
+  consoleCmd('ban HicGirmemis spam testi');
+  await sleep(1000);
+  mark = consoleCmd('hesaplar HicGirmemis');
+  await waitLog(/HicGirmemis ŞU AN BANLI/, 15000, mark);
+  await waitLog(/HicGirmemis.*kayıtsız.*spam testi sebebiyle ban yedi.*kalıcı/, 5000, mark);
+  consoleCmd('unban HicGirmemis');
+  await sleep(1000);
+  mark = consoleCmd('hesaplar HicGirmemis');
+  await waitLog(/HicGirmemis.*Önceden banlandı: spam testi/, 15000, mark);
+  step('RoseAC: banned player who never registered');
+
+  mark = consoleCmd('kayitsistemi bilgi');
+  await waitLog(/Ban kaynakları:.*RoseAC AKTİF/, 10000, mark);
+  step('RoseAC listed as active ban source');
+
+  if (ROSEAC === 'mysql') {
+    const sql = (q) => execFileSync('mysql', ['-h127.0.0.1', '-uroot', '-proot', 'roseac', '-e', q], { stdio: 'pipe' });
+    const row = (uuid, name, reason) => sql('INSERT INTO roseac_yasak (zaman, uuid, oyuncu, ad, ip, sebep, yetkili, kaynak, '
+      + "bitis, kaldiran, kaldirma_zamani, kaldirma_sebebi) VALUES (" + Date.now() + ", '" + uuid + "', '" + name + "', '"
+      + name.toLowerCase() + "', '127.0.0.1', '" + reason + "', 'Yetkili', 'Discord', 0, NULL, 0, '')");
+    row('-', 'YabanciAlt', 'baska sunucu');
+    row('ip', 'IpBanli', 'adres yasagi');
+    mark = consoleCmd('hesaplar TestBot');
+    await waitLog(/YabanciAlt.*kayıtsız.*baska sunucu sebebiyle ban yedi.*Yetkili/, 15000, mark);
+    await waitLog(/IP yasağı 127\.0\.\*\.\*: adres yasagi/, 5000, mark);
+    sql("DELETE FROM roseac_yasak WHERE ip = '127.0.0.1'");
+    step('RoseAC: unregistered banned alt on the same IP + IP ban');
+  }
+}
+
+// ------------------------------------------------------------------ limitler
+
+/** TestBot iceride; AltBot ikinci oturum, SessBot ucuncu: sinir 2. */
+async function sessionLimitScenario() {
+  const alt = await createBot('AltBot');
+  await alt.expect(/\/giris/, 15000);
+  let m = alt.cmd('/giris altpass1');
+  await alt.expect(/Giriş başarılı/, 15000, m);
+  const third = await createBot('SessBot');
+  await third.expect(/\/kayitol/, 15000);
+  m = third.cmd('/kayitol sesspass1');
+  await third.expect(/aynı anda en fazla 2/, 15000, m);
+  await quit(third);
+  await quit(alt);
+  step('Session limit per IP also covers registration');
+}
+
+/** Yanlis sifre siniri yeniden baglanarak asilamaz. */
+async function lockoutScenario() {
+  const alt = await createBot('AltBot');
+  await alt.expect(/\/giris/, 15000);
+  for (let i = 0; i < 5; i++) {
+    const m = alt.cmd('/giris yanlis' + i);
+    if (i < 4) await alt.expect(/Yanlış şifre/, 15000, m);
+  }
+  for (let i = 0; i < 40 && !alt.ended; i++) await sleep(250);
+  if (!alt.ended) throw new Error('AltBot was not kicked after 5 wrong passwords');
+  await sleep(4500); // sunucunun baglanti araligi siniri
+  let refused = '';
+  try {
+    const again = await createBot('AltBot');
+    await quit(again);
+  } catch (e) {
+    refused = e.message;
+  }
+  if (!/bekle/.test(refused)) throw new Error('Lockout not applied after reconnect: ' + refused);
+  await sleep(4500);
+  step('Wrong-password lockout survives reconnect');
+}
+
 // ------------------------------------------------------------------ senaryo
 
 async function consoleScenario() {
   let mark = consoleCmd('kayitsistemi bilgi');
   await waitLog(/Kayıt Sistemi/, 10000, mark);
-  await waitLog(/Veritabanı: SQLite/, 5000, mark);
+  await waitLog(DB_LINE, 5000, mark);
   step('Admin info (console)');
   mark = consoleCmd('hesaplar YokBoyleBiri');
   await waitLog(/Kayıtlı oyuncu bulunamadı/, 10000, mark);
@@ -364,7 +456,8 @@ async function scenario() {
 
   // 4) Ban -> alt hesap uyarisi
   mark = consoleCmd(BAN_CMD + ' AltBot hile testi');
-  await sleep(6000);
+  // RoseAC aninda okunur; digerleri komuttan ~3 sn sonra
+  await sleep(ROSEAC ? 1000 : 6000);
   mark = lines.length;
   bot = await createBot('TestBot');
   await waitLog(/Banlı alt hesap tespiti: TestBot -> AltBot/, 20000, mark);
@@ -375,23 +468,35 @@ async function scenario() {
   mark = consoleCmd('hesaplar TestBot');
   await waitLog(/AltBot.*hile testi sebebiyle ban yedi/, 15000, mark);
   await waitLog(/TestBot.*sorgulanan.*Temiz/, 5000, mark);
+  await waitLog(/TestBot banlı değil ama 1 banlı alt hesabı var/, 5000, mark);
   step('/hesaplar shows banned alt with reason, date and staff');
 
   // 5) Unban -> 1 dakika icinde temiz
   consoleCmd(UNBAN_CMD + ' AltBot');
-  await sleep(7000);
+  await sleep(ROSEAC ? 1000 : 7000);
   mark = consoleCmd('hesaplar TestBot');
-  await waitLog(/AltBot.*(Temiz|Önceden banlandı: hile testi)/, 15000, mark);
+  await waitLog(ROSEAC ? /AltBot.*Önceden banlandı: hile testi/ : /AltBot.*(Temiz|Önceden banlandı: hile testi)/, 15000, mark);
+  await waitLog(/aktif ban yok/, 5000, mark);
   step('Unban reflected in /hesaplar');
+  if (ROSEAC) {
+    await roseacScenario(bot);
+  } else {
+    await sessionLimitScenario();
+  }
+  await lockoutScenario();
 
   // 6) Yonetici komutlari
   mark = consoleCmd('kayitsistemi bilgi');
   await waitLog(/Kayıt Sistemi/, 10000, mark);
-  await waitLog(/Veritabanı: SQLite/, 5000, mark);
+  await waitLog(DB_LINE, 5000, mark);
   step('Admin info');
   mark = consoleCmd('sifresifirla AltBot');
   await waitLog(/şifresi sıfırlandı/, 10000, mark);
   step('Admin password reset');
+  alt = await createBot('AltBot');
+  await alt.expect(/\/kayitol/, 15000);
+  await quit(alt);
+  step('Password reset lifts the lockout');
   await quit(bot);
 
   // 7) Dil degisimi: komutlar Ingilizceye gecer

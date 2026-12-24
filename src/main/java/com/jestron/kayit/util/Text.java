@@ -64,6 +64,17 @@ public final class Text {
         return s;
     }
 
+    /** 85.110.12.34 -> 85.110.*.* */
+    public static String maskIp(String ip) {
+        if (ip == null) {
+            return "";
+        }
+        char sep = ip.indexOf(':') >= 0 ? ':' : '.';
+        int first = ip.indexOf(sep);
+        int second = first < 0 ? -1 : ip.indexOf(sep, first + 1);
+        return second < 0 ? "*" : ip.substring(0, second) + (sep == ':' ? ":*" : ".*.*");
+    }
+
     public static boolean isBlank(String s) {
         return s == null || s.trim().isEmpty();
     }

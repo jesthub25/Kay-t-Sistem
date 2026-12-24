@@ -25,9 +25,9 @@ public final class Lang {
     private static final String[] BUNDLED = {"tr", "en"};
 
     private final JavaPlugin plugin;
-    private YamlConfiguration yaml = new YamlConfiguration();
-    private String code = "tr";
-    private String prefix = "";
+    private volatile YamlConfiguration yaml = new YamlConfiguration();
+    private volatile String code = "tr";
+    private volatile String prefix = "";
 
     public Lang(JavaPlugin plugin) {
         this.plugin = plugin;

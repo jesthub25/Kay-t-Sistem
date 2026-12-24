@@ -111,6 +111,9 @@ security:
   login-timeout-seconds: 90
   # Bu kadar yanlis sifreden sonra oyuncu atilir (0 = kapali)
   max-login-attempts: 5
+  # Atilan oyuncu ayni IP'den bu hesaba bu kadar dakika giremez (0 = beklemeden tekrar deneyebilir)
+  # Yetkili /sifresifirla kullanirsa bekleme kalkar.
+  lockout-minutes: 5
   # Hesap oyundayken ayni isimle baglanip onu oyundan atmayi engeller
   prevent-online-kick: true
   # Kayit/giris hatirlatma araligi (saniye)
@@ -153,10 +156,24 @@ alts:
 # BAN KAYNAKLARI  (banli alt hesap tespiti)
 # ------------------------------------------------------------------------------
 ban-sources:
-  # Ban listesi kac saniyede bir yeniden okunur (ban/unban 1 dakika icinde yansir)
+  # Ban listesi kac saniyede bir yeniden okunur (RoseAC beklemez, sorgu aninda okunur)
   refresh-seconds: 60
   # Vanilla /ban ve Essentials banlari (Bukkit ban listesi)
   bukkit-banlist: true
+  # RoseAC (ana kaynak): /ban, /unban, menu, Discord ve hile cezalari /hesaplar'da ANINDA gorunur.
+  # RoseAC bu sunucudaysa hicbir ayar gerekmez; veritabani bilgileri RoseAC'nin kendi config.yml'sinden alinir.
+  roseac:
+    enabled: true
+    # true: yururlukteki banlar RoseAC'nin bellegi yerine dogrudan veritabanindan okunur (normalde gerekmez)
+    database-only: false
+    # RoseAC yalnizca BASKA bir sunucudaysa: RoseAC'nin MySQL bilgileri (kayit.mysql ile ayni)
+    sql:
+      enabled: false
+      host: "localhost"
+      port: 3306
+      database: "roseac"
+      username: "root"
+      password: ""
   litebans:
     enabled: true
     # LiteBans bu sunucuda degil de BungeeCord/Velocity'de ise MySQL bilgileriyle okunur

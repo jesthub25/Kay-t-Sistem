@@ -58,6 +58,32 @@ open(p, "w", encoding="utf-8").write(s)
 PY
 grep -nE "smtp-host|smtp-port|security:|username|password:" "$SERVER/plugins/KayitPlugin/config.yml" | head -8
 
+# RoseAC ve MySQL secenekleri
+python3 - "$SERVER" "${EXTRA_JARS:-}" "${ROSEAC:-}" "${KAYIT_MYSQL:-}" <<'PY'
+import os, re, sys, zipfile
+server, jars, roseac, kayit_mysql = sys.argv[1:5]
+cfg = os.path.join(server, "plugins/KayitPlugin/config.yml")
+s = open(cfg, encoding="utf-8").read()
+def put(text, old, new):
+    assert old in text, old
+    return text.replace(old, new, 1)
+if kayit_mysql:
+    s = put(s, "type: sqlite", "type: mysql")
+    s = put(s, 'host: "localhost"', 'host: "127.0.0.1"')
+    s = put(s, 'username: "root"\n    password: ""', 'username: "root"\n    password: "root"')
+if roseac in ("sqlite", "mysql"):
+    s = put(s, "database-only: false", "database-only: true")
+open(cfg, "w", encoding="utf-8").write(s)
+if roseac == "mysql":
+    jar = [j for j in jars.split() if "RoseAC" in j][0]
+    r = zipfile.ZipFile(jar).read("config.yml").decode("utf-8")
+    r = put(r, "veritabani: sqlite", "veritabani: mysql")
+    r = put(r, "adres: localhost", "adres: 127.0.0.1")
+    r = put(r, 'sifre: ""', 'sifre: root')
+    os.makedirs(os.path.join(server, "plugins/RoseAC"), exist_ok=True)
+    open(os.path.join(server, "plugins/RoseAC/config.yml"), "w", encoding="utf-8").write(r)
+PY
+
 MAILS="$SERVER/mails"
 python3 "$ROOT/scripts/mail_sink.py" 2525 "$MAILS" > "$SERVER/mail_sink.log" 2>&1 &
 SINK=$!

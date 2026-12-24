@@ -12,9 +12,10 @@ public final class AltAccount {
     private final long lastLogin;
     private final long lastSeen;
     private final int sharedIps;
+    private final String lastIp;
 
     public AltAccount(UUID uuid, String name, boolean registered, long registeredAt, long lastLogin,
-                      long lastSeen, int sharedIps) {
+                      long lastSeen, int sharedIps, String lastIp) {
         this.uuid = uuid;
         this.name = name;
         this.registered = registered;
@@ -22,6 +23,7 @@ public final class AltAccount {
         this.lastLogin = lastLogin;
         this.lastSeen = lastSeen;
         this.sharedIps = sharedIps;
+        this.lastIp = lastIp;
     }
 
     public UUID getUuid() {
@@ -55,5 +57,15 @@ public final class AltAccount {
 
     public int getSharedIps() {
         return sharedIps;
+    }
+
+    /** Son giris yaptigi adres; bilinmiyorsa null. */
+    public String getLastIp() {
+        return lastIp;
+    }
+
+    public static AltAccount of(PlayerAccount a, int sharedIps) {
+        return new AltAccount(a.getUuid(), a.getName(), a.isRegistered(), a.getRegisteredAt(), a.getLastLogin(),
+                a.getLastSeen(), sharedIps, a.getLastIp());
     }
 }

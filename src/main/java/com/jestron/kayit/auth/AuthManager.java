@@ -41,7 +41,17 @@ public final class AuthManager {
     private final KayitPlugin plugin;
     private final Map<UUID, AuthSession> sessions = new ConcurrentHashMap<UUID, AuthSession>();
     private final Map<UUID, Preload> preloads = new ConcurrentHashMap<UUID, Preload>();
+    /** Kimlik + adres -> yanlis sifre sayaci. Yeniden baglanmak sayaci sifirlamaz. */
+    private final Map<String, Attempts> attempts = new ConcurrentHashMap<String, Attempts>();
+    /** Limit sayimi ile kaydin yazilmasi arasina baska bir kayit giremez. */
+    private final Object registerLock = new Object();
     private BukkitTask ticker;
+
+    private static final class Attempts {
+        int count;
+        long last;
+        long lockedUntil;
+    }
 
     private static final class Preload {
         final PlayerAccount account;
@@ -179,6 +189,12 @@ public final class AuthManager {
                 }
             }
         }
+        long locked = lockedFor(uuid, ip);
+        if (locked > 0) {
+            event.disallow(AsyncPlayerPreLoginEvent.Result.KICK_OTHER, lang().get("security.locked-kick",
+                    "time", lang().duration(locked > 60000L ? locked + 59999L : locked + 999L)));
+            return;
+        }
         try {
             long now = System.currentTimeMillis();
             PlayerAccount acc = db().getAccount(uuid);
@@ -243,7 +259,12 @@ public final class AuthManager {
         }
         session.setAccount(acc);
         session.setLoaded(true);
-        if (autoLogin && acc != null && acc.isRegistered()) {
+        if (session.isLoggedIn()) {
+            return; // hesap yuklenirken yetkili girisi acti
+        }
+        // Eklenti yenilemesinde zaten iceride olanlar limitten etkilenmez; hatirlanan oturum etkilenir
+        if (autoLogin && acc != null && acc.isRegistered()
+                && ("login.reload-restored".equals(autoMessage) || !sessionLimitReached(p, session))) {
             completeLogin(p, session, autoMessage);
             return;
         }
@@ -290,6 +311,13 @@ public final class AuthManager {
         while (it.hasNext()) {
             if (now - it.next().getValue().time > 60000L) {
                 it.remove();
+            }
+        }
+        long forget = Math.max(1, s.lockoutMinutes) * 60000L;
+        for (Iterator<Attempts> a = attempts.values().iterator(); a.hasNext(); ) {
+            Attempts x = a.next();
+            if (now > x.lockedUntil && now - x.last > forget) {
+                a.remove();
             }
         }
         for (Player p : Bukkit.getOnlinePlayers()) {
@@ -357,6 +385,11 @@ public final class AuthManager {
             return;
         }
         final Settings s = settings();
+        if (sessionLimitReached(p, session)) {
+            session.busy().set(false);
+            lang().send(p, "login.ip-limit", "max", s.maxSessionsPerIp);
+            return;
+        }
         final boolean bypass = p.hasPermission(BYPASS_IP_LIMIT);
         final UUID uuid = p.getUniqueId();
         final String name = p.getName();
@@ -367,14 +400,7 @@ public final class AuthManager {
             @Override
             public void run() {
                 try {
-                    if (!bypass && s.maxRegistrationsPerIp > 0
-                            && db().countRegistrationsByIp(ip, uuid) >= s.maxRegistrationsPerIp) {
-                        message(p, "register.ip-limit", "max", s.maxRegistrationsPerIp);
-                        return;
-                    }
-                    if (email != null && s.maxAccountsPerEmail > 0
-                            && db().countAccountsByEmail(email, uuid) >= s.maxAccountsPerEmail) {
-                        message(p, "register.email-limit", "max", s.maxAccountsPerEmail);
+                    if (registerLimitReached(p, uuid, ip, email, bypass)) {
                         return;
                     }
                     final String hash = BCrypt.hashpw(password, BCrypt.gensalt(s.bcryptCost));
@@ -395,7 +421,12 @@ public final class AuthManager {
                         });
                         return;
                     }
-                    db().saveRegistration(uuid, name, hash, email, false, ip, System.currentTimeMillis());
+                    synchronized (registerLock) {
+                        if (registerLimitReached(p, uuid, ip, email, bypass)) {
+                            return;
+                        }
+                        db().saveRegistration(uuid, name, hash, email, false, ip, System.currentTimeMillis());
+                    }
                     final PlayerAccount acc = db().getAccount(uuid);
                     plugin.tasks().sync(new Runnable() {
                         @Override
@@ -417,6 +448,30 @@ public final class AuthManager {
                 }
             }
         });
+    }
+
+    /** Arka planda: IP ve e-posta kayit limitleri. Limit doluysa oyuncuya yazar ve true doner. */
+    private boolean registerLimitReached(Player p, UUID uuid, String ip, String email, boolean bypass)
+            throws Exception {
+        Settings s = settings();
+        if (!bypass && s.maxRegistrationsPerIp > 0
+                && db().countRegistrationsByIp(ip, uuid) >= s.maxRegistrationsPerIp) {
+            message(p, "register.ip-limit", "max", s.maxRegistrationsPerIp);
+            return true;
+        }
+        if (email != null && s.maxAccountsPerEmail > 0
+                && db().countAccountsByEmail(email, uuid) >= s.maxAccountsPerEmail) {
+            message(p, "register.email-limit", "max", s.maxAccountsPerEmail);
+            return true;
+        }
+        return false;
+    }
+
+    /** Ayni adresten ayni anda giris yapmis hesap siniri dolu mu? Ana thread. */
+    private boolean sessionLimitReached(Player p, AuthSession session) {
+        Settings s = settings();
+        return s.maxSessionsPerIp > 0 && !p.hasPermission(BYPASS_IP_LIMIT)
+                && countLoggedIn(session.getIp(), p.getUniqueId()) >= s.maxSessionsPerIp;
     }
 
     private void finishRegistration(Player p, AuthSession session) {
@@ -445,8 +500,7 @@ public final class AuthManager {
             return;
         }
         Settings s = settings();
-        if (s.maxSessionsPerIp > 0 && !p.hasPermission(BYPASS_IP_LIMIT)
-                && countLoggedIn(session.getIp(), p.getUniqueId()) >= s.maxSessionsPerIp) {
+        if (sessionLimitReached(p, session)) {
             lang().send(p, "login.ip-limit", "max", s.maxSessionsPerIp);
             return;
         }
@@ -485,11 +539,11 @@ public final class AuthManager {
 
     private void wrongPassword(Player p, AuthSession session) {
         int max = settings().maxLoginAttempts;
-        int failed = session.addFailedAttempt();
         if (max <= 0) {
             lang().send(p, "login.wrong-password-unlimited");
             return;
         }
+        int failed = failed(session, max);
         if (failed >= max) {
             kick(p, "security.attempts-kick");
             return;
@@ -497,9 +551,55 @@ public final class AuthManager {
         lang().send(p, "login.wrong-password", "remaining", max - failed);
     }
 
+    private static String attemptKey(UUID uuid, String ip) {
+        return uuid + "|" + ip;
+    }
+
+    /** Yanlis denemeyi sayar; sinira ulasinca bu hesap bu adrese lockout-minutes boyunca kapanir. */
+    private int failed(AuthSession session, int max) {
+        int minutes = settings().lockoutMinutes;
+        if (minutes <= 0) {
+            return session.addFailedAttempt();
+        }
+        String key = attemptKey(session.getUuid(), session.getIp());
+        long now = System.currentTimeMillis();
+        Attempts a = attempts.get(key);
+        if (a == null || now - a.last > minutes * 60000L) {
+            a = new Attempts();
+        }
+        a.last = now;
+        int n = ++a.count;
+        if (n >= max) {
+            a.count = 0;
+            a.lockedUntil = now + minutes * 60000L;
+        }
+        attempts.put(key, a);
+        return n;
+    }
+
+    private long lockedFor(UUID uuid, String ip) {
+        Attempts a = settings().lockoutMinutes <= 0 ? null : attempts.get(attemptKey(uuid, ip));
+        return a == null ? 0L : a.lockedUntil - System.currentTimeMillis();
+    }
+
+    /** Yetkili sifreyi sifirladi ya da giris engelini kaldirdi: kilitler de kalkar. */
+    private void clearAttempts(UUID uuid) {
+        String prefix = attemptKey(uuid, "");
+        for (Iterator<String> it = attempts.keySet().iterator(); it.hasNext(); ) {
+            if (it.next().startsWith(prefix)) {
+                it.remove();
+            }
+        }
+    }
+
     private void afterPassword(Player p, AuthSession session) {
         PlayerAccount acc = session.getAccount();
         Settings s = settings();
+        if (sessionLimitReached(p, session)) {
+            // Sifre denetlenirken ayni adresten baska bir hesap girdi
+            lang().send(p, "login.ip-limit", "max", s.maxSessionsPerIp);
+            return;
+        }
         if (s.requireCodeOnLogin && acc != null && acc.isEmailVerified() && plugin.mail().isReady()) {
             PendingAction pa = newPending(PendingAction.Type.LOGIN, null, acc.getEmail(), null);
             session.setPending(pa);
@@ -546,6 +646,10 @@ public final class AuthManager {
         session.setPending(null);
         switch (pa.getType()) {
             case LOGIN:
+                if (sessionLimitReached(p, session)) {
+                    lang().send(p, "login.ip-limit", "max", settings().maxSessionsPerIp);
+                    return;
+                }
                 completeLogin(p, session, "login.success");
                 return;
             case REGISTER:
@@ -565,12 +669,19 @@ public final class AuthManager {
         final UUID uuid = p.getUniqueId();
         final String name = p.getName();
         final String ip = session.getIp();
+        final boolean bypass = p.hasPermission(BYPASS_IP_LIMIT);
         plugin.tasks().async(new Runnable() {
             @Override
             public void run() {
                 try {
-                    db().saveRegistration(uuid, name, pa.getPasswordHash(), pa.getTargetEmail(), true, ip,
-                            System.currentTimeMillis());
+                    synchronized (registerLock) {
+                        // Kod beklenirken ayni adresten / e-postadan baska hesaplar kaydolmus olabilir
+                        if (registerLimitReached(p, uuid, ip, pa.getTargetEmail(), bypass)) {
+                            return;
+                        }
+                        db().saveRegistration(uuid, name, pa.getPasswordHash(), pa.getTargetEmail(), true, ip,
+                                System.currentTimeMillis());
+                    }
                     final PlayerAccount acc = db().getAccount(uuid);
                     plugin.tasks().sync(new Runnable() {
                         @Override
@@ -903,6 +1014,7 @@ public final class AuthManager {
                     final UUID uuid = acc.getUuid();
                     db().setPassword(uuid, "");
                     db().deleteSession(uuid);
+                    clearAttempts(uuid);
                     if (acc.isEmailVerified()) {
                         plugin.mail().sendTemplate(acc.getEmail(), "admin-reset-password", "player", acc.getName());
                     }
@@ -991,6 +1103,7 @@ public final class AuthManager {
     private void completeLogin(Player p, AuthSession session, String messageKey) {
         session.setLoggedIn(true);
         session.resetFailedAttempts();
+        attempts.remove(attemptKey(session.getUuid(), session.getIp()));
         session.setPending(null);
         removeRestrictions(p, session);
         if (messageKey != null) {

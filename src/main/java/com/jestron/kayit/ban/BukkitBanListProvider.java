@@ -55,7 +55,12 @@ public final class BukkitBanListProvider extends BanProvider {
     @SuppressWarnings("deprecation")
     public List<BanEntry> fetchActive() {
         List<BanEntry> out = new ArrayList<BanEntry>();
-        BanList list = Bukkit.getBanList(BanList.Type.NAME);
+        read(Bukkit.getBanList(BanList.Type.NAME), false, out);
+        read(Bukkit.getBanList(BanList.Type.IP), true, out);
+        return out;
+    }
+
+    private void read(BanList list, boolean ip, List<BanEntry> out) {
         String source = name();
         for (Object o : list.getBanEntries()) {
             if (!(o instanceof org.bukkit.BanEntry)) {
@@ -73,9 +78,8 @@ public final class BukkitBanListProvider extends BanProvider {
             if (reason != null && reason.equalsIgnoreCase("Banned by an operator.")) {
                 reason = null;
             }
-            out.add(new BanEntry(target, null, reason, b.getSource(),
-                    created == null ? -1L : created.getTime(), exp, true, source, 10));
+            out.add(new BanEntry(ip ? null : target, null, reason, b.getSource(),
+                    created == null ? -1L : created.getTime(), exp, true, source, 10, ip ? target : null, null));
         }
-        return out;
     }
 }

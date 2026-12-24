@@ -450,10 +450,10 @@ public abstract class SqlDatabase implements Database {
         if (list.size() > MAX_IN) {
             list = list.subList(0, MAX_IN);
         }
-        String sql = "SELECT p.uuid, p.name, p.password_hash, p.registered_at, p.last_login, p.last_seen, "
+        String sql = "SELECT p.uuid, p.name, p.password_hash, p.registered_at, p.last_login, p.last_seen, p.last_ip, "
                 + "COUNT(DISTINCT a.ip) AS shared FROM kp_account_ips a INNER JOIN players p ON p.uuid = a.uuid "
                 + "WHERE a.ip IN (" + placeholders(list.size()) + ") "
-                + "GROUP BY p.uuid, p.name, p.password_hash, p.registered_at, p.last_login, p.last_seen "
+                + "GROUP BY p.uuid, p.name, p.password_hash, p.registered_at, p.last_login, p.last_seen, p.last_ip "
                 + "ORDER BY p.last_login DESC";
         List<AltAccount> out = new ArrayList<AltAccount>();
         try (PreparedStatement ps = conn().prepareStatement(sql)) {
@@ -470,7 +470,7 @@ public abstract class SqlDatabase implements Database {
                     String hash = rs.getString("password_hash");
                     out.add(new AltAccount(id, rs.getString("name"), hash != null && !hash.isEmpty(),
                             rs.getLong("registered_at"), rs.getLong("last_login"), rs.getLong("last_seen"),
-                            rs.getInt("shared")));
+                            rs.getInt("shared"), rs.getString("last_ip")));
                 }
             }
         }
@@ -550,24 +550,21 @@ public abstract class SqlDatabase implements Database {
             if (n != null) {
                 lower.add(Checks.lower(n));
             }
-            if (lower.size() >= MAX_IN) {
-                break;
-            }
         }
-        List<String> list = new ArrayList<String>(lower);
+        List<String> all = new ArrayList<String>(lower);
         List<CommandBanRecord> out = new ArrayList<CommandBanRecord>();
-        if (list.isEmpty()) {
-            return out;
-        }
-        try (PreparedStatement ps = conn().prepareStatement(
-                "SELECT name_lc, reason, issuer, created, expires, active, plugin FROM kp_ban_log WHERE name_lc IN ("
-                        + placeholders(list.size()) + ") ORDER BY created DESC")) {
-            for (int i = 0; i < list.size(); i++) {
-                ps.setString(i + 1, list.get(i));
-            }
-            try (ResultSet rs = ps.executeQuery()) {
-                while (rs.next()) {
-                    out.add(mapBan(rs));
+        for (int from = 0; from < all.size(); from += MAX_IN) {
+            List<String> list = all.subList(from, Math.min(all.size(), from + MAX_IN));
+            try (PreparedStatement ps = conn().prepareStatement(
+                    "SELECT name_lc, reason, issuer, created, expires, active, plugin FROM kp_ban_log WHERE name_lc IN ("
+                            + placeholders(list.size()) + ") ORDER BY created DESC")) {
+                for (int i = 0; i < list.size(); i++) {
+                    ps.setString(i + 1, list.get(i));
+                }
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        out.add(mapBan(rs));
+                    }
                 }
             }
         }

@@ -5,7 +5,7 @@ import com.jestron.kayit.util.Text;
 import org.bukkit.Bukkit;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandMap;
-import org.bukkit.command.PluginCommand;
+import org.bukkit.command.PluginIdentifiableCommand;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -209,8 +209,9 @@ public final class CommandRegistry {
 
     /** Komutun sahibi olan eklenti adi (vanilla icin "minecraft"). */
     public String ownerOf(Command cmd, String usedLabel) {
-        if (cmd instanceof PluginCommand) {
-            return ((PluginCommand) cmd).getPlugin().getName();
+        if (cmd instanceof PluginIdentifiableCommand && ((PluginIdentifiableCommand) cmd).getPlugin() != null) {
+            // PluginCommand ve komut haritasina elle eklenenler (RoseAC, Essentials ...)
+            return ((PluginIdentifiableCommand) cmd).getPlugin().getName();
         }
         String label = clean(usedLabel);
         int colon = label.indexOf(':');

@@ -150,6 +150,7 @@ changepassword:
 security:
   timeout-kick: "&cYou took too long to log in.\n&7Reconnect and use &e/{login} &7or &e/{register}&7."
   attempts-kick: "&cToo many wrong password attempts!\n&7Please try again later."
+  locked-kick: "&cToo many wrong password attempts!\n&7Wait &e{time} &7before trying again."
   already-online: "&cThis account is already online on the server!"
   reset-kick: ""
 
@@ -197,11 +198,17 @@ alts:
   no-ip: "{prefix}&cNo IP record for this player (they may have never logged in)."
   header: "&8&m--------&r &fAlt Accounts of &b&l{player} &8&m--------"
   summary: "&7Total &f{total} &7accounts &8• &c{banned} &7banned &8• &f{ips} &7IPs scanned"
+  # State of the queried account: banned itself / clean but has banned alts / all clean ("" = hide)
+  status-banned: "&c⛔ &e{player} &cIS BANNED &8(&7banned alts: &f{count}&8)"
+  status-alt: "&6⚠ &e{player} &6is not banned but has &c{count} &6banned alt account(s)"
+  status-clean: "&a✔ &aNo active bans on &e{player} &aor their alts"
   ips-line: "&7IP addresses: &f{ips}"
+  ip-ban: "&4⛔ IP ban &f{ip}&4: {ban} &8| &b{staff}"
   columns: "&7Name  &8|  &7Activity  &8|  &7Ban Status (reason, date)  &8|  &7Banned By"
   entry: "&8- &f{name}{self}  &8|  {activity}  &8|  {ban}  &8|  &b{staff}"
   self-tag: " &8(&7queried&8)"
   unregistered-tag: " &8(&7registration reset&8)"
+  never-registered-tag: " &8(&7not registered&8)"
   activity-online: "&aActive now"
   activity-unauthed: "&eOnline &7(not logged in)"
   activity-ago: "&7Active {time} ago"
@@ -209,6 +216,7 @@ alts:
   ban-active: "&cBanned for {reason} &7{date}{expiry}"
   ban-expiry-permanent: " &8(&4permanent&8)"
   ban-expiry-until: " &8(&6until: {until}&8)"
+  ban-ip-tag: " &8(&4IP ban&8)"
   ban-past: "&6Previously banned: &7{reason} &8({date})"
   ban-none: "&aClean"
   staff-none: "&8-"

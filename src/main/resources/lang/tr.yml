@@ -153,6 +153,7 @@ changepassword:
 security:
   timeout-kick: "&cGiriş için verilen süre doldu.\n&7Tekrar bağlanıp &e/{login} &7veya &e/{register} &7kullan."
   attempts-kick: "&cÇok fazla yanlış şifre denemesi!\n&7Lütfen daha sonra tekrar dene."
+  locked-kick: "&cÇok fazla yanlış şifre denemesi!\n&7Tekrar denemek için &e{time} &7bekle."
   already-online: "&cBu hesap şu anda sunucuda çevrimiçi!"
   reset-kick: ""
 
@@ -204,11 +205,17 @@ alts:
   no-ip: "{prefix}&cBu oyuncu için IP kaydı yok (hiç giriş yapmamış olabilir)."
   header: "&8&m--------&r &b&l{player} &fİçin Alt Hesaplar &8&m--------"
   summary: "&7Toplam &f{total} &7hesap &8• &c{banned} &7banlı &8• &f{ips} &7IP tarandı"
+  # Sorgulananin durumu: kendisi banli / kendisi temiz ama banli alt hesabi var / hepsi temiz ("" = gosterme)
+  status-banned: "&c⛔ &e{player} &cŞU AN BANLI &8(&7banlı alt hesap: &f{count}&8)"
+  status-alt: "&6⚠ &e{player} &6banlı değil ama &c{count} &6banlı alt hesabı var"
+  status-clean: "&a✔ &e{player} &aadlı oyuncu ve alt hesaplarında aktif ban yok"
   ips-line: "&7IP adresleri: &f{ips}"
+  ip-ban: "&4⛔ IP yasağı &f{ip}&4: {ban} &8| &b{staff}"
   columns: "&7İsim  &8|  &7Aktiflik  &8|  &7Ban Durumu (sebep, tarih)  &8|  &7Banı Atan"
   entry: "&8- &f{name}{self}  &8|  {activity}  &8|  {ban}  &8|  &b{staff}"
   self-tag: " &8(&7sorgulanan&8)"
   unregistered-tag: " &8(&7kaydı sıfırlanmış&8)"
+  never-registered-tag: " &8(&7kayıtsız&8)"
   activity-online: "&aŞu an aktif"
   activity-unauthed: "&eÇevrimiçi &7(giriş yapmadı)"
   activity-ago: "&7{time} önce aktifti"
@@ -216,6 +223,7 @@ alts:
   ban-active: "&c{reason} sebebiyle ban yedi &7{date}{expiry}"
   ban-expiry-permanent: " &8(&4kalıcı&8)"
   ban-expiry-until: " &8(&6bitiş: {until}&8)"
+  ban-ip-tag: " &8(&4IP yasağı&8)"
   ban-past: "&6Önceden banlandı: &7{reason} &8({date})"
   ban-none: "&aTemiz"
   staff-none: "&8-"

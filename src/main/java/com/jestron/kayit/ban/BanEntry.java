@@ -14,15 +14,33 @@ public final class BanEntry {
     private final boolean active;
     private final String source;
     private final int priority;
+    /** IP baninda yasakli adres; oyuncu baninda null. */
+    private final String bannedIp;
+    /** Oyuncu baninda, banlandigi andaki adresi (kaynak sakliyorsa). */
+    private final String seenIp;
 
     /**
      * @param uuid    UUID (tireli/tiresiz) veya null
      * @param expires bitis (ms), kalici ise -1
-     * @param priority dogrudan okunan kaynaklar 10, komut izleyici 0
+     * @param priority RoseAC 20, dogrudan okunan diger kaynaklar 10, komut izleyici 0
      */
     public BanEntry(String name, String uuid, String reason, String issuer, long created, long expires,
                     boolean active, String source, int priority) {
-        this.name = name == null || name.trim().isEmpty() ? null : name.trim();
+        this(name, uuid, reason, issuer, created, expires, active, source, priority, null, null);
+    }
+
+    public BanEntry(String name, String uuid, String reason, String issuer, long created, long expires,
+                    boolean active, String source, int priority, String bannedIp, String seenIp) {
+        String n = name == null || name.trim().isEmpty() ? null : name.trim();
+        String address = bannedIp == null || bannedIp.trim().isEmpty() ? null : bannedIp.trim();
+        if (address == null && Checks.isIp(n)) {
+            // Bazi eklentiler IP banini "oyuncu adi" alanina adres yazarak tutar
+            address = n;
+            n = null;
+        }
+        this.name = n;
+        this.bannedIp = address;
+        this.seenIp = Checks.usableIp(seenIp) ? seenIp.trim() : null;
         this.uuidKey = Checks.uuidKey(uuid);
         this.reason = reason == null || reason.trim().isEmpty() ? null : reason.trim();
         this.issuer = issuer == null || issuer.trim().isEmpty() ? null : issuer.trim();
@@ -67,6 +85,19 @@ public final class BanEntry {
 
     public int getPriority() {
         return priority;
+    }
+
+    /** Bu kayit bir oyuncuya degil, IP adresine mi verilmis? */
+    public boolean isIpBan() {
+        return bannedIp != null;
+    }
+
+    public String getBannedIp() {
+        return bannedIp;
+    }
+
+    public String getSeenIp() {
+        return seenIp;
     }
 
     /** Kayit aktif mi VE suresi dolmamis mi? */

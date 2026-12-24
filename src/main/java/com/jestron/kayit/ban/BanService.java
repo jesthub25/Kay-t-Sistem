@@ -139,6 +139,10 @@ public final class BanService {
             if (every < 0 || !p.isAvailable()) {
                 continue;
             }
+            if (!force && p.getLastError() != null) {
+                // Veritabani kapaliysa her giris onu beklemesin; periyodik okuma yeniden dener
+                continue;
+            }
             Long last = readAt.get(p);
             if (force || last == null || now - last >= every) {
                 read(p);

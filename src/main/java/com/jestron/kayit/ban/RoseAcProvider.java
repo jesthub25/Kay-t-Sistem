@@ -83,7 +83,7 @@ public final class RoseAcProvider extends BanProvider {
     @Override
     public long liveInterval() {
         Plugin p = roseAc();
-        return p != null && useApi(p) ? 1000L : 15000L;
+        return p != null && useApi(p) ? 1000L : 2000L;
     }
 
     private boolean useApi(Plugin p) {
